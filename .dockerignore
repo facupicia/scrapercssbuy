@@ -1,0 +1,8 @@
+venv/
+browser_data/
+browser_data_linux/
+__pycache__/
+*.pyc
+.env
+.git/
+*.log

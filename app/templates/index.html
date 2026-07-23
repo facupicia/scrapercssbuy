@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CSSBuy Scraper</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background: #f4f5f7;
+            color: #1a1a1a;
+            padding: 24px;
+        }
+        .container { max-width: 1300px; margin: 0 auto; }
+        h1 { font-size: 22px; margin-bottom: 16px; }
+        .card {
+            background: #fff;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 1px 3px rgba(0,0,0,.08);
+        }
+        input[type=text], select {
+            padding: 10px 12px;
+            border: 1px solid #d0d5dd;
+            border-radius: 8px;
+            font-size: 14px;
+            background: #fff;
+        }
+        input[type=text]:focus, select:focus { outline: 2px solid #6cbc2a; border-color: transparent; }
+        #url-input { flex: 1; font-family: monospace; font-size: 13px; }
+        .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        button {
+            background: #6cbc2a;
+            color: #fff;
+            border: 0;
+            padding: 10px 22px;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        button:disabled { background: #9aa3ad; cursor: not-allowed; }
+        button.secondary { background: #eef4ff; color: #3538cd; }
+        #status { font-size: 14px; color: #555; }
+        #results { margin-top: 10px; font-size: 13px; }
+        #results .ok { color: #2e7d32; }
+        #results .err { color: #c62828; white-space: pre-wrap; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { padding: 10px 8px; text-align: left; border-bottom: 1px solid #eaecf0; vertical-align: top; }
+        th { font-size: 12px; text-transform: uppercase; color: #667085; letter-spacing: .04em; }
+        td img.thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; background: #f0f0f0; }
+        td.title { max-width: 320px; }
+        td.title .cn { color: #98a2b3; font-size: 12px; margin-top: 2px; }
+        .badge {
+            display: inline-block; background: #eef4ff; color: #3538cd;
+            border-radius: 20px; padding: 2px 10px; font-size: 11px; font-weight: 600;
+        }
+        .badge.cat { background: #dcfae6; color: #067647; }
+        a { color: #1570ef; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .links a { display: block; white-space: nowrap; }
+        .count-pill {
+            background: #dcfae6; color: #067647; border-radius: 20px;
+            padding: 3px 12px; font-size: 13px; font-weight: 600;
+        }
+        .imgs-count { color: #667085; font-size: 12px; }
+        details.fotos summary, details.variantes summary {
+            cursor: pointer; color: #1570ef; font-size: 12px; white-space: nowrap;
+        }
+        details.fotos .fotos-grid {
+            display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; max-width: 300px;
+        }
+        details.fotos .fotos-grid img {
+            width: 48px; height: 48px; object-fit: cover; border-radius: 4px; background: #f0f0f0;
+        }
+        .grupo { font-size: 11px; font-weight: 600; color: #667085; margin-top: 6px; }
+        table.variantes-table { margin-top: 6px; font-size: 12px; background: #f9fafb; }
+        table.variantes-table th, table.variantes-table td { padding: 6px 8px; }
+        table.variantes-table img { width: 36px; height: 36px; object-fit: cover; border-radius: 4px; background: #eee; }
+        .cat-select { font-size: 12px; padding: 4px 6px; max-width: 120px; }
+        #new-cat-row { display: none; margin-top: 10px; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>🛒 CSSBuy Scraper</h1>
+
+    <div class="card">
+        <div class="row">
+            <input type="text" id="url-input" placeholder="Pegá el link del producto (cssbuy, 1688, Taobao, Tmall o Weidian)">
+            <select id="category-select"></select>
+            <button class="secondary" onclick="toggleNewCategory()">+ Nueva categoría</button>
+            <button id="scrape-btn" onclick="startScrape()">Scrapear</button>
+        </div>
+        <div class="row" id="new-cat-row">
+            <input type="text" id="new-cat-input" placeholder="Nombre de la nueva categoría">
+            <button class="secondary" onclick="createCategory()">Crear</button>
+        </div>
+        <div class="row" style="margin-top:8px;"><span id="status"></span></div>
+        <div id="results"></div>
+    </div>
+
+    <div class="card">
+        <div class="row" style="margin-bottom:12px; justify-content: space-between;">
+            <h2 style="font-size:16px;">Productos guardados</h2>
+            <div class="row" style="gap:8px;">
+                <select id="filter-select" onchange="loadProducts()"></select>
+                <span class="count-pill" id="count">0</span>
+            </div>
+        </div>
+        <table>
+            <thead>
+                <tr>
+                    <th>Foto</th><th>Nombre</th><th>Categoría</th><th>Precio base</th>
+                    <th>Variantes</th><th>Links</th><th>Fotos</th>
+                </tr>
+            </thead>
+            <tbody id="products-body"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+let polling = null;
+let categories = [];
+
+// ---------- Categorías ----------
+
+async function loadCategories() {
+    const resp = await fetch('/api/categories');
+    const data = await resp.json();
+    categories = data.categories;
+
+    const assign = document.getElementById('category-select');
+    assign.innerHTML = '<option value="">Sin categoría</option>' +
+        categories.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+
+    const filter = document.getElementById('filter-select');
+    const current = filter.value;
+    filter.innerHTML = '<option value="">Todas las categorías</option>' +
+        categories.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+    filter.value = current;
+}
+
+function toggleNewCategory() {
+    const row = document.getElementById('new-cat-row');
+    row.style.display = row.style.display === 'flex' ? 'none' : 'flex';
+}
+
+async function createCategory() {
+    const input = document.getElementById('new-cat-input');
+    const name = input.value.trim();
+    if (!name) return;
+    const resp = await fetch('/api/categories', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({name})
+    });
+    const data = await resp.json();
+    if (!resp.ok) { alert(data.error || 'Error creando categoría'); return; }
+    input.value = '';
+    toggleNewCategory();
+    await loadCategories();
+    document.getElementById('category-select').value = data.id;
+}
+
+async function changeCategory(productId, categoryId) {
+    await fetch(`/api/products/${productId}/category`, {
+        method: 'PATCH',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({category_id: categoryId ? Number(categoryId) : null})
+    });
+}
+
+// ---------- Scrape ----------
+
+async function startScrape() {
+    const url = document.getElementById('url-input').value.trim();
+    if (!url) { alert('Pegá un link.'); return; }
+    const catVal = document.getElementById('category-select').value;
+
+    const btn = document.getElementById('scrape-btn');
+    btn.disabled = true;
+    document.getElementById('results').innerHTML = '';
+
+    const resp = await fetch('/scrape', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({url, category_id: catVal ? Number(catVal) : null})
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+        alert(data.error || 'Error al iniciar el scrape');
+        btn.disabled = false;
+        return;
+    }
+    document.getElementById('status').textContent = 'Procesando...';
+    polling = setInterval(pollStatus, 1500);
+    pollStatus();
+}
+
+async function pollStatus() {
+    const resp = await fetch('/scrape/status');
+    const job = await resp.json();
+    document.getElementById('status').textContent = job.running ? 'Procesando...' : 'Listo';
+    document.getElementById('results').innerHTML = job.results.map(r =>
+        r.ok
+            ? `<div class="ok">✔ ${r.title}</div>`
+            : `<div class="err">✘ ${r.url} — ${r.error}</div>`
+    ).join('');
+
+    if (!job.running) {
+        clearInterval(polling);
+        document.getElementById('scrape-btn').disabled = false;
+        document.getElementById('url-input').value = '';
+        loadProducts();
+    }
+}
+
+// ---------- Productos ----------
+
+function fotosCell(p) {
+    const grupos = [
+        ['Galería', p.image_urls],
+        ['Descripción', p.desc_images],
+    ].filter(([, urls]) => urls.length);
+    const total = grupos.reduce((acc, [, urls]) => acc + urls.length, 0);
+    if (!total) return '<span class="imgs-count">0 fotos</span>';
+    let html = `<details class="fotos"><summary>${total} foto(s)</summary>`;
+    for (const [nombre, urls] of grupos) {
+        const grid = urls.map(u =>
+            `<a href="${u}" target="_blank"><img src="${u}" loading="lazy" referrerpolicy="no-referrer" alt=""></a>`
+        ).join('');
+        html += `<div class="grupo">${nombre} (${urls.length})</div><div class="fotos-grid">${grid}</div>`;
+    }
+    return html + '</details>';
+}
+
+function variantesCell(p) {
+    if (!p.variants.length) return '<span class="imgs-count">-</span>';
+    const rows = p.variants.map(v => {
+        const talles = (v.sizes || []).map(s => s.name).join(', ');
+        // si los talles tienen precios distintos, mostrar rango
+        const precios = (v.sizes || []).map(s => s.price).filter(x => x != null);
+        let precio = v.price_cny != null ? '¥' + v.price_cny : '-';
+        if (precios.length > 1) {
+            const min = Math.min(...precios), max = Math.max(...precios);
+            if (min !== max) precio = `¥${min} ~ ${max}`;
+        }
+        return `
+        <tr>
+            <td>${v.image_url ? `<img src="${v.image_url}" loading="lazy" referrerpolicy="no-referrer" alt="">` : ''}</td>
+            <td>${v.name || ''}</td>
+            <td>${talles || '-'}</td>
+            <td>${precio}</td>
+        </tr>`;
+    }).join('');
+    return `<details class="variantes"><summary>${p.variants.length} variante(s)</summary>
+        <table class="variantes-table">
+            <thead><tr><th>Foto</th><th>Variante</th><th>Talles</th><th>Precio</th></tr></thead>
+            <tbody>${rows}</tbody>
+        </table>
+    </details>`;
+}
+
+function categoryCell(p) {
+    const opts = ['<option value="">-</option>'].concat(
+        categories.map(c =>
+            `<option value="${c.id}" ${c.id === p.category_id ? 'selected' : ''}>${c.name}</option>`)
+    ).join('');
+    return `<select class="cat-select" onchange="changeCategory(${p.id}, this.value)">${opts}</select>`;
+}
+
+async function loadProducts() {
+    const filterVal = document.getElementById('filter-select').value;
+    const qs = filterVal ? `?category_id=${filterVal}` : '';
+    const resp = await fetch('/api/products' + qs);
+    const data = await resp.json();
+    document.getElementById('count').textContent = data.count + ' productos';
+    document.getElementById('products-body').innerHTML = data.products.map(p => `
+        <tr>
+            <td>${p.image_urls[0] ? `<img class="thumb" src="${p.image_urls[0]}" loading="lazy" referrerpolicy="no-referrer" alt="">` : ''}</td>
+            <td class="title">
+                <div>${p.title || ''}</div>
+                ${p.title_cn ? `<div class="cn">${p.title_cn}</div>` : ''}
+            </td>
+            <td>${categoryCell(p)}</td>
+            <td>${p.price_cny != null ? '¥' + p.price_cny : '-'}</td>
+            <td>${variantesCell(p)}</td>
+            <td class="links">
+                <a href="${p.product_url}" target="_blank">CSSBuy</a>
+                ${p.detail_url ? `<a href="${p.detail_url}" target="_blank">Original (${p.source_type})</a>` : ''}
+            </td>
+            <td>${fotosCell(p)}</td>
+        </tr>
+    `).join('');
+}
+
+(async () => {
+    await loadCategories();
+    await loadProducts();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+services:
+  scraper:
+    build: .
+    container_name: cssbuy-scraper
+    # Host networking: accede a Postgres en esta misma máquina y expone
+    # la web directamente en http://<ip-del-server>:8000
+    network_mode: host
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # En Linux headless es detectado por Cloudflare: usar headed + xvfb
+      SCRAPER_HEADLESS: "false"
+    volumes:
+      # Persiste la sesión de Chromium (cookies de Cloudflare) fuera del contenedor
+      - ./browser_data:/app/browser_data
