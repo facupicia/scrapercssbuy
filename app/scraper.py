@@ -104,14 +104,15 @@ class CssbuyScraper:
 
     Cloudflare blocks plain HTTP clients, so we drive a real Chromium
     instance. Once the session passes the Cloudflare check, product data
-    is fetched through the site's own internal API (POST /web/item) from
-    inside the page, which returns clean JSON.
+    is fetched through the site's own internal API (POST /api/v2/item)
+    from inside the page, which returns clean JSON.
     """
 
     def __init__(self):
         self._pw = None
         self._context: BrowserContext | None = None
         self._page: Page | None = None
+        self._session_validated = False
 
     async def start(self, headless: bool = True):
         await self.close()
@@ -123,6 +124,7 @@ class CssbuyScraper:
             locale="en-US",
         )
         self._page = self._context.pages[0] if self._context.pages else await self._context.new_page()
+        self._session_validated = False
 
     async def close(self):
         if self._context:
@@ -132,6 +134,7 @@ class CssbuyScraper:
         if self._pw:
             await self._pw.stop()
             self._pw = None
+        self._session_validated = False
 
     async def _session_ready(self) -> bool:
         try:
@@ -140,13 +143,19 @@ class CssbuyScraper:
             return False
         return "just a moment" not in title.lower()
 
-    async def ensure_session(self):
+    async def ensure_session(self, force: bool = False):
         """Load cssbuy and wait until Cloudflare lets us through.
+
+        The validated session is cached: subsequent calls are instant until
+        a fetch fails (Cloudflare re-challenge), which forces re-validation.
 
         Strategy order: headless first (unless disabled via env), then a
         visible browser window (more trustworthy fingerprint) — only when
         a display is available (Windows, o Linux con X/xvfb).
         """
+        if self._page and self._session_validated and not force:
+            return
+
         has_display = os.name == "nt" or bool(os.environ.get("DISPLAY"))
         attempts = []
         if PREFER_HEADLESS or not has_display:
@@ -159,6 +168,7 @@ class CssbuyScraper:
             await self._page.goto(BASE_URL + "/", wait_until="domcontentloaded")
             for _ in range(60):  # up to ~60s for the challenge to clear
                 if await self._session_ready():
+                    self._session_validated = True
                     return
                 await asyncio.sleep(1)
         raise ScraperError(
@@ -166,23 +176,37 @@ class CssbuyScraper:
         )
 
     async def _fetch_item_json(self, source_type: str, item_id: str) -> dict:
-        """Call the site's internal API from within the page context."""
-        result = await self._page.evaluate(
-            """async ({sourceType, itemId}) => {
-                const body = new URLSearchParams({type: sourceType, itemId: itemId, lang: 'en'});
-                const resp = await fetch('/web/item', {
-                    method: 'POST',
-                    headers: {'X-Requested-With': 'XMLHttpRequest'},
-                    body
-                });
-                const text = await resp.text();
-                try { return {ok: true, status: resp.status, json: JSON.parse(text)}; }
-                catch (e) { return {ok: false, status: resp.status, text: text.slice(0, 200)}; }
-            }""",
-            {"sourceType": source_type, "itemId": item_id},
-        )
-        if not result.get("ok"):
-            raise ScraperError(f"Respuesta no-JSON de cssbuy (HTTP {result.get('status')})")
+        """Call the site's internal API from within the page context.
+
+        If the session went stale (Cloudflare re-challenge or dead page),
+        re-validate it once and retry.
+        """
+        for attempt in (1, 2):
+            result = await self._page.evaluate(
+                """async ({sourceType, itemId}) => {
+                    const body = new URLSearchParams({type: sourceType, itemId: itemId, lang: 'en'});
+                    const resp = await fetch('/api/v2/item', {
+                        method: 'POST',
+                        headers: {'X-Requested-With': 'XMLHttpRequest'},
+                        body
+                    });
+                    const text = await resp.text();
+                    try { return {ok: true, status: resp.status, json: JSON.parse(text)}; }
+                    catch (e) { return {ok: false, status: resp.status, text: text.slice(0, 200)}; }
+                }""",
+                {"sourceType": source_type, "itemId": item_id},
+            )
+            if result.get("ok"):
+                break
+            # Sesión vieja o página muerta: re-validar una vez y reintentar
+            self._session_validated = False
+            if attempt == 2:
+                raise ScraperError(f"Respuesta no-JSON de cssbuy (HTTP {result.get('status')})")
+            try:
+                await self.ensure_session(force=True)
+            except ScraperError:
+                raise ScraperError(f"Respuesta no-JSON de cssbuy (HTTP {result.get('status')})")
+
         payload = result["json"]
         if payload.get("code") != 0:
             raise ScraperError(f"cssbuy devolvió error: {payload.get('msg', 'desconocido')}")
@@ -290,7 +314,7 @@ class CssbuyScraper:
             await self.ensure_session()
         for i, url in enumerate(urls):
             if i > 0:
-                await asyncio.sleep(random.uniform(2, 4))
+                await asyncio.sleep(random.uniform(1.5, 3))
             try:
                 product = await self.scrape_url(url)
                 yield url, product, None

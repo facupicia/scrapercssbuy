@@ -223,3 +223,40 @@ def list_products(category_id=None, limit: int = 500):
 def count_products() -> int:
     with _connect(DB_NAME) as conn:
         return conn.execute("SELECT count(*) FROM products").fetchone()[0]
+
+
+def list_products_by_ids(product_ids: list[int]):
+    """Fetch specific products by their IDs (with variants)."""
+    if not product_ids:
+        return []
+    with _connect(DB_NAME) as conn, conn.cursor(row_factory=dict_row) as cur:
+        products = cur.execute(
+            """
+            SELECT p.id, p.source_type, p.item_id, p.title, p.title_cn, p.price_cny,
+                   p.image_urls, p.desc_images, p.product_url, p.detail_url,
+                   p.category_id, c.name AS category_name, p.created_at
+            FROM products p
+            LEFT JOIN categories c ON c.id = p.category_id
+            WHERE p.id = ANY(%s)
+            ORDER BY p.updated_at DESC
+            """,
+            (product_ids,),
+        ).fetchall()
+
+        if products:
+            ids = [p["id"] for p in products]
+            variants = cur.execute(
+                """
+                SELECT product_id, sku_id, name, price_cny, sizes, image_url
+                FROM product_variants
+                WHERE product_id = ANY(%s)
+                ORDER BY id
+                """,
+                (ids,),
+            ).fetchall()
+            by_product = {}
+            for v in variants:
+                by_product.setdefault(v.pop("product_id"), []).append(v)
+            for p in products:
+                p["variants"] = by_product.get(p["id"], [])
+    return products
